@@ -42,3 +42,25 @@ export async function deleteTask(req, res, next) {
         next(error);
     }
 }
+export async function getMyTasks(req, res, next) {
+    try {
+        const { from, to } = req.query;
+        const tasks = await taskService.getMyTasks(req.user.id, from, to);
+        res.status(200).json(tasks);
+    } catch (error) {
+        next(error);
+    }
+}
+export async function updateCompletion(req, res, next) {
+    try {
+        const task = await taskService.updateCompletion(
+            req.params.id,
+            req.user.id,
+            req.body.done,
+        );
+
+        res.status(200).json(task);
+    } catch (error) {
+        next(error);
+    }
+}

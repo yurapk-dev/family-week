@@ -76,3 +76,23 @@ export async function deleteTask(id) {
         throw error;
     }
 }
+export async function getMyTasks(memberId, from, to) {
+    const tasks = await taskRepository.findTasksByAssigneeAndDateRange(
+        memberId,
+        from,
+        to,
+    );
+    return tasks.map(task => task.toJSON());
+}
+export async function updateCompletion(id, memberId, done) {
+    const task = await taskRepository.updateCompletion(id, memberId, done);
+
+    if (!task) {
+        const error = new Error('Дело не найдено');
+        error.status = 404;
+        error.code = 'TASK_NOT_FOUND';
+        throw error;
+    }
+
+    return task.toJSON();
+}

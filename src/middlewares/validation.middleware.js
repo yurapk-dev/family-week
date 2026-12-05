@@ -170,3 +170,30 @@ export function validateTaskId(req, res, next) {
 
     next();
 }
+export function validateCompletion(req, res, next) {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        const error = new Error('Тело запроса должно быть JSON-объектом');
+        error.status = 400;
+        error.code = 'VALIDATION_ERROR';
+        return next(error);
+    }
+
+    const fields = {};
+    if (Object.keys(body).some(field => field !== 'done')) {
+        fields.body = 'Допустимо только поле done';
+    }
+
+    if (typeof body.done !== 'boolean') {
+        fields.done = 'Укажите true или false';
+    }
+
+    if (Object.keys(fields).length) {
+        const error = new Error('Проверьте данные');
+        error.status = 400;
+        error.code = 'VALIDATION_ERROR';
+        error.fields = fields;
+        return next(error);
+    }
+    next();
+}

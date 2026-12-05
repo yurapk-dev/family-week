@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import Member from '../src/models/member.model.js';
+import Task from '../src/models/task.model.js';
 
 let app;
 let sessionStore;
@@ -125,3 +126,74 @@ test.each(['wrong password', 'unknown login'])(
         expect(currentMember.body.error.code).toBe('UNAUTHENTICATED');
     },
 );
+
+test('only the current assignee can change task completion', async () => {
+    const participants = [];
+    let taskId;
+    const planner = request.agent(app);
+    const date = '2026-12-06';
+    const range = { from: date, to: date };
+
+    try {
+        for (const name of ['First assignee', 'Second assignee']) {
+            const participant = await Member.create({
+                name,
+                login: `test-${new mongoose.Types.ObjectId()}`,
+                passwordHash: await bcrypt.hash(password, 12),
+                role: 'member',
+            });
+            participants.push(participant);
+        }
+
+        const [first, second] = participants;
+        const firstAgent = request.agent(app);
+        const secondAgent = request.agent(app);
+        await planner.post('/api/v1/auth/login').send({ login: member.login, password }).expect(200);
+        await firstAgent.post('/api/v1/auth/login').send({ login: first.login, password }).expect(200);
+        await secondAgent.post('/api/v1/auth/login').send({ login: second.login, password }).expect(200);
+
+        const created = await planner.post('/api/v1/tasks')
+            .send({ title: 'Test task', date, assigneeId: first.id })
+            .expect(201);
+        taskId = created.body.id;
+        const completion = `/api/v1/me/tasks/${taskId}/completion`;
+
+        const myTasks = await firstAgent.get('/api/v1/me/tasks').query(range).expect(200);
+        expect(myTasks.body).toContainEqual(created.body);
+        await secondAgent.get('/api/v1/me/tasks').query(range).expect(200, []);
+        await request(app).patch(completion).send({ done: true }).expect(401);
+        await firstAgent.patch(completion).send({ done: 'true' }).expect(400);
+        await firstAgent.patch(completion).send({ done: true, assigneeId: first.id }).expect(400);
+        await firstAgent.patch('/api/v1/me/tasks/invalid/completion').send({ done: true }).expect(400);
+        const forbidden = await secondAgent.patch(completion).send({ done: true }).expect(404);
+        expect(forbidden.body.error.code).toBe('TASK_NOT_FOUND');
+
+        for (const done of [true, true, false, true]) {
+            const response = await firstAgent.patch(completion).send({ done }).expect(200);
+            expect(response.body).toMatchObject({ id: taskId, assigneeId: first.id, done });
+        }
+
+        const plan = await planner.get('/api/v1/tasks').query(range).expect(200);
+        expect(plan.body).toContainEqual(expect.objectContaining({ id: taskId, done: true }));
+
+        await Promise.all([
+            planner.patch(`/api/v1/tasks/${taskId}`).send({ assigneeId: second.id }).expect(200),
+            firstAgent.patch(completion).send({ done: true })
+                .expect(response => expect([200, 404]).toContain(response.status)),
+        ]);
+        await firstAgent.get('/api/v1/me/tasks').query(range).expect(200, []);
+        await firstAgent.patch(completion).send({ done: true }).expect(404);
+        const newTasks = await secondAgent.get('/api/v1/me/tasks').query(range).expect(200);
+        expect(newTasks.body).toEqual([
+            expect.objectContaining({ id: taskId, assigneeId: second.id, done: false }),
+        ]);
+    } finally {
+        if (taskId) await Task.deleteOne({ _id: taskId });
+        for (const participant of participants) {
+            await mongoose.connection.collection('sessions').deleteMany({
+                session: { $regex: participant.id },
+            });
+            await Member.deleteOne({ _id: participant._id });
+        }
+    }
+});
